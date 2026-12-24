@@ -27,12 +27,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.work.testing.TestListenableWorkerBuilder
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.example.add1.data.NotificationWorker
-import com.example.add1.server.Clinic
-import com.example.add1.server.Database
-import com.example.add1.server.addDemoAccounts
-import com.example.add1.server.pharmacy
 import com.example.add1.shared.Food
-import com.example.add1.shared.Login
 import com.example.add1.shared.NewPrescription
 import com.example.add1.shared.NewPrescriptionItem
 import com.example.add1.shared.Role
@@ -41,9 +36,6 @@ import com.google.zxing.BinaryBitmap
 import com.google.zxing.RGBLuminanceSource
 import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeReader
-import io.ktor.server.cio.CIO
-import io.ktor.server.engine.ApplicationEngine
-import io.ktor.server.engine.embeddedServer
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -56,11 +48,14 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowLooper
 import java.io.File
+import java.net.ServerSocket
+import java.time.DayOfWeek
+import java.time.LocalDate
 import java.util.concurrent.TimeUnit
 
 /**
- * Uses the app like a person would: real screens, real network calls, and the real server with an
- * empty database. To also save a picture of every step, for slides or a report:
+ * Uses the app like a person would: real screens and real network calls. The server is the small
+ * one in this project, or the real backend if its address is given (see README). To also save a picture of every step, for slides or a report:
  *
  *     ./gradlew :app:testDebugUnitTest -Pscreenshots=/some/folder
  */
@@ -71,18 +66,13 @@ class AppTest {
     @get:Rule
     val compose = createEmptyComposeRule()
 
-    private lateinit var clinic: Clinic
-    private lateinit var server: ApplicationEngine
+    private lateinit var server: TestServer
     private lateinit var activity: ActivityScenario<MainActivity>
-    private var port = 0
     private var pictures = 0
 
     @Before
     fun start() {
-        clinic = Clinic(Database(":memory:"))
-        addDemoAccounts(clinic)
-        server = embeddedServer(CIO, port = 0) { pharmacy(clinic) }.start()
-        port = runBlocking { server.resolvedConnectors().first().port }
+        server = TestServer.start()
         val app = ApplicationProvider.getApplicationContext<Application>()
         WorkManagerTestInitHelper.initializeTestWorkManager(app)
         shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
@@ -92,7 +82,7 @@ class AppTest {
     @After
     fun stop() {
         activity.close()
-        server.stop(0, 0)
+        server.stop()
     }
 
     @Test
@@ -141,7 +131,7 @@ class AppTest {
         see("Azithral 500 mg\n1 morning, 1 night, after food, for 5 days", part = true)
         picture("prescribe-confirm")
         tap("Send")
-        see("No visits booked. You get a notification when a patient books one.")
+        see("No visits booked")
         signOut()
 
         // The patient gets a phone notification, orders, and gets a QR code.
@@ -150,20 +140,20 @@ class AppTest {
         assertEquals(listOf("Your prescription is ready"), phoneNotifications())
         picture("home-prescription")
         tap("See prescription")
-        see("1 morning, 1 night, after food")
+        see("After food, for 5 days")
         picture("prescription")
         tap("Order for ₹295")
         picture("payment")
         tap("Pay ₹295")
         see("Scan this at the kiosk")
-        val patient = clinic.userFor(clinic.signIn(Role.PATIENT, Login("9876543210", "password1")).token)!!
-        val code = clinic.orders(patient).single().pickupCode
+        val patient = server.signIn(Role.PATIENT, "9876543210", "password1")
+        val code = server.orders(patient).single().pickupCode
         see(code.chunked(4).joinToString("-"))
         assertEquals(code, scan())
         picture("qr-code")
 
         // The kiosk hands out the medicines while the app is open.
-        clinic.kioskDispense(code)
+        server.dispense(code)
         ShadowLooper.idleMainLooper(6, TimeUnit.SECONDS)
         see("You collected this order")
         picture("collected")
@@ -209,7 +199,7 @@ class AppTest {
 
     @Test
     fun `an unreachable server is explained`() {
-        server.stop(0, 0)
+        val port = ServerSocket(0).use { it.localPort } // Free, so nothing answers there.
         tap("Server address")
         replace("Address", "127.0.0.1:$port")
         tap("Save")
@@ -220,12 +210,12 @@ class AppTest {
     fun `a prescription reaches a closed app, and tapping the notification opens it`() {
         activity.close()
         val app = ApplicationProvider.getApplicationContext<AddApp>()
-        app.store.serverUrl = "http://127.0.0.1:$port"
-        val session = clinic.signIn(Role.PATIENT, Login("9000000001", "demo1234"))
+        app.store.serverUrl = server.url
+        val session = server.signIn(Role.PATIENT, "9000000001", "demo1234")
         app.signedIn(session)
-        val doctor = clinic.userFor(clinic.signIn(Role.DOCTOR, Login("DEMO-2", "demo1234")).token)!!
+        val doctor = server.signIn(Role.DOCTOR, "DEMO-2", "demo1234")
         val dose = NewPrescriptionItem(12, morning = 0, afternoon = 0, night = 1, days = 10, food = Food.ANY)
-        clinic.prescribe(doctor, NewPrescription(null, session.profile.code, "Hay fever", "", listOf(dose)))
+        server.prescribe(doctor, NewPrescription(null, session.profile.code, "Hay fever", "", listOf(dose)))
 
         runBlocking { TestListenableWorkerBuilder<NotificationWorker>(app).build().doWork() }
         assertEquals(listOf("Your prescription is ready"), phoneNotifications())
@@ -246,7 +236,7 @@ class AppTest {
     private fun connect() {
         picture("welcome")
         tap("Server address")
-        replace("Address", "127.0.0.1:$port")
+        replace("Address", server.url)
         tap("Save")
         see("I'm a patient")
     }
@@ -318,8 +308,8 @@ class AppTest {
     private fun tap(text: String, last: Boolean = false, part: Boolean = false, chooseLastDay: Boolean = false) {
         if (chooseLastDay) {
             // Today's times may be over when this test runs, but the last day is always free.
-            val date = clinic.slots(clinic.doctors().first().id).last().date
-            find(hasText(day(date))).performClick()
+            val date = LocalDate.now().let { if (it.dayOfWeek == DayOfWeek.SUNDAY) it.plusDays(6) else it.plusDays(7) }
+            find(hasContentDescription(day(date.toString()))).performClick()
         }
         find(hasText(text, substring = part), last).performClick()
     }

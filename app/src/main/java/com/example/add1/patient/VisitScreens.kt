@@ -3,10 +3,14 @@ package com.example.add1.patient
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -17,15 +21,26 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
+import com.example.add1.R
 import com.example.add1.shared.Appointment
 import com.example.add1.shared.AppointmentStatus
+import com.example.add1.ui.Avatar
+import com.example.add1.ui.CalendarPage
 import com.example.add1.ui.Card
 import com.example.add1.ui.Choice
 import com.example.add1.ui.ConfirmDialog
+import com.example.add1.ui.DayChoice
+import com.example.add1.ui.DoseTime
+import com.example.add1.ui.Empty
 import com.example.add1.ui.Field
+import com.example.add1.ui.Gap
 import com.example.add1.ui.Loaded
 import com.example.add1.ui.MainButton
 import com.example.add1.ui.Note
@@ -46,9 +61,10 @@ fun VisitsScreen(viewModel: PatientViewModel, nav: NavController) {
     Screen("Visits") {
         Loaded(viewModel.appointments, viewModel.loadError, viewModel::refresh) { all ->
             val (coming, past) = all.partition { it.status == AppointmentStatus.BOOKED }
-            ScreenList {
-                item { MainButton("Book a visit") { nav.navigate("doctors") } }
-                if (coming.isEmpty()) item { Note("You have no visits booked.") }
+            ScreenList(bar = { MainButton("Book a visit", icon = R.drawable.ic_visit) { nav.navigate("doctors") } }) {
+                if (coming.isEmpty()) {
+                    item { Empty(R.drawable.ic_visit, "No visits booked", "Choose a doctor and a time that suits you.") }
+                }
                 items(coming, key = { it.id }) { visit ->
                     VisitCard(visit) {
                         if (visit.isAhead()) TextButton(onClick = { cancelling = visit }) { Text("Cancel visit") }
@@ -76,14 +92,21 @@ fun VisitsScreen(viewModel: PatientViewModel, nav: NavController) {
 @Composable
 private fun VisitCard(visit: Appointment, action: @Composable () -> Unit) {
     Card {
-        when (visit.status) {
-            AppointmentStatus.BOOKED -> StatusTag(if (visit.isAhead()) "Booked" else "With the doctor", Tone.GOOD)
-            AppointmentStatus.COMPLETED -> StatusTag("Done", Tone.QUIET)
-            AppointmentStatus.CANCELLED -> StatusTag("Cancelled", Tone.ATTENTION)
+        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            CalendarPage(visit.start)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(visit.doctorName, style = MaterialTheme.typography.titleMedium)
+                Note(visit.specialization)
+                Text(dayAndTime(visit.start))
+                Note(visit.reason)
+                Gap(2)
+                when (visit.status) {
+                    AppointmentStatus.BOOKED -> StatusTag(if (visit.isAhead()) "Booked" else "With the doctor", Tone.GOOD)
+                    AppointmentStatus.COMPLETED -> StatusTag("Done", Tone.QUIET)
+                    AppointmentStatus.CANCELLED -> StatusTag("Cancelled", Tone.ATTENTION)
+                }
+            }
         }
-        Text(dayAndTime(visit.start), style = MaterialTheme.typography.titleMedium)
-        Text("${visit.doctorName}, ${visit.specialization}")
-        Note(visit.reason)
         action()
     }
 }
@@ -95,7 +118,7 @@ fun DoctorsScreen(viewModel: PatientViewModel, nav: NavController) {
             ScreenList {
                 if (doctors.isEmpty()) item { Note("No doctor has joined yet. Please check again later.") }
                 items(doctors, key = { it.id }) { doctor ->
-                    Card(onClick = { nav.navigate("book/${doctor.id}") }) {
+                    Card(onClick = { nav.navigate("book/${doctor.id}") }, picture = { Avatar(doctor.name) }) {
                         Text(doctor.name, style = MaterialTheme.typography.titleMedium)
                         Note(doctor.specialization)
                     }
@@ -118,7 +141,16 @@ fun BookScreen(viewModel: PatientViewModel, nav: NavController, doctorId: Int) {
             val free = slots.filter { it.times.isNotEmpty() }
             val day = free.find { it.date == chosenDay } ?: free.firstOrNull()
             val time = chosenTime.takeIf { day != null && it in day.times }
-            ScreenList {
+            val book: @Composable ColumnScope.() -> Unit = {
+                if (time != null && reason.isBlank()) Note("Write the reason for your visit to continue.")
+                MainButton(
+                    if (time == null) "Choose a time" else "Book ${dayAndTime("${day?.date}T$time")}",
+                    enabled = time != null && reason.isNotBlank(), busy = viewModel.busy,
+                ) {
+                    viewModel.book(doctorId, "${day?.date}T$time", reason) { nav.openTab("visits") }
+                }
+            }
+            ScreenList(bar = book.takeIf { day != null }) {
                 if (day == null) {
                     item { Note("${doctor?.name ?: "This doctor"} has no free time in the next seven days.") }
                     return@ScreenList
@@ -126,31 +158,30 @@ fun BookScreen(viewModel: PatientViewModel, nav: NavController, doctorId: Int) {
                 item { SectionTitle("Day") }
                 item {
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        free.forEach { Choice(day(it.date), it == day) { chosenDay = it.date } }
+                        free.forEach { DayChoice(it.date, it == day) { chosenDay = it.date } }
                     }
                 }
-                item { SectionTitle("Time") }
-                item {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        day.times.chunked(3).forEach { row ->
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                row.forEach { Choice(time(it), it == time, Modifier.weight(1f)) { chosenTime = it } }
-                                repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
-                            }
-                        }
-                    }
-                }
+                val (morning, afternoon) = day.times.partition { it < "13:00" }
+                if (morning.isNotEmpty()) item { Times(DoseTime.MORNING, morning, time) { chosenTime = it } }
+                if (afternoon.isNotEmpty()) item { Times(DoseTime.AFTERNOON, afternoon, time) { chosenTime = it } }
                 item { SectionTitle("Reason for the visit") }
                 item { Field("For example: fever for two days", reason, { reason = it }, lines = 2) }
-                item {
-                    MainButton(
-                        if (time == null) "Choose a time" else "Book ${dayAndTime("${day.date}T$time")}",
-                        enabled = time != null && reason.isNotBlank(), busy = viewModel.busy,
-                    ) {
-                        viewModel.book(doctorId, "${day.date}T$time", reason) { nav.openTab("visits") }
-                    }
-                }
-                if (time != null && reason.isBlank()) item { Note("Write the reason for your visit to continue.") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Times(part: DoseTime, times: List<String>, chosen: String?, onChoose: (String) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(painterResource(part.icon), contentDescription = null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.primary)
+            Text(part.label, style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
+        }
+        times.chunked(3).forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                row.forEach { Choice(time(it), it == chosen, Modifier.weight(1f)) { onChoose(it) } }
+                repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
             }
         }
     }
