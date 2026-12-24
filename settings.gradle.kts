@@ -19,6 +19,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "Drugs"
-include(":app")
- 
+rootProject.name = "ADD"
+include(":app", ":server", ":shared")

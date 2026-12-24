@@ -13,3 +13,7 @@
 .externalNativeBuild
 .cxx
 local.properties
+
+/shared/build
+/server/build
+/add-pharmacy.db*

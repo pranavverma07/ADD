@@ -1,69 +1,74 @@
 package com.example.add1
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.runtime.*
-import androidx.navigation.NavHostController
-import androidx.navigation.compose.rememberNavController
-import com.example.add1.graphs.RootNavigationGraph
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.add1.doctor.DoctorApp
+import com.example.add1.doctor.DoctorViewModel
+import com.example.add1.patient.PatientApp
+import com.example.add1.patient.PatientViewModel
+import com.example.add1.shared.Role
+import com.example.add1.theme.AddTheme
+import com.example.add1.ui.WelcomeApp
 
-//import com.example.add1.Character
-//import io.ktor.client.headers.*
-
-
-//val LocalToke = staticCompositionLocalOf<String?> { null }
 class MainActivity : ComponentActivity() {
-
-    private val ktorClient = KtorClient()
+    /** Set when a phone notification was tapped. */
+    private var link by mutableStateOf<String?>(null)
+    private val app get() = application as AddApp
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent {
-//User_home_page(toke = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VySWQiOiI2NWFkMjBjNjMwODJmMWE1MjFiYzRjOWEiLCJpYXQiOjE3MDU5OTEzMzQsImV4cCI6MTcwNTk5NDkzNH0.u4UtO6-cu_1bnZLCpmOlgnaQGy88t3XP3w_tQXOmzVY")
-//                User_self_prescription(navController = rememberNavController())
-                RootNavigationGraph(navController = rememberNavController())
-//AddMed(patid = "re")
-//                    ViewCartPreview()
-        //User_payment(toke = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VySWQiOiI2NWFkMjBjNjMwODJmMWE1MjFiYzRjOWEiLCJpYXQiOjE3MDcxNDU4MjgsImV4cCI6MTcwNzE2MzgyOH0.PRIlRVgMWDsZfnzS4eLpMGNdtVMn03mU-Ixo3DxZreo")
-//            AddMedicine()
-//            User_prescriptions()
-//            User_self_prescription()
-//                PatViewQR(toke = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VySWQiOiI2NWFkMjBjNjMwODJmMWE1MjFiYzRjOWEiLCJpYXQiOjE3MDcwOTYyMTIsImV4cCI6MTcwNzExNDIxMn0.OAcC6aNWLpOyPVnaGhGBtZYbMHlZv9zY8gAkMPtdJOw")
-//            NavHost(navController = navController, startDestination = "psu") {
-//                composable("psu") {
-//                    User_signup(navController = navController)
-//                }
-//
-//                composable(
-//                    "pp" + "/{token}",
-//                    arguments = listOf(
-//                        navArgument("token") {type = NavType.StringType}
-//                    )
-//                    ) {backStackEntry ->
-//                    User_profile_Screen(navController = navController,backStackEntry = backStackEntry)
-//                }
-//
-//                composable("php"+"/{token}",
-//                arguments = listOf(
-//                    navArgument("token") {type = NavType.StringType}
-//                )
-//                ){backStackEntry ->
-//                    User_home_page(navController = navController,backStackEntry = backStackEntry)
-//                }
-//            }
-//            User_signin()
-//            User_profile_Screen()
-//            Doc_signup()
-//                User_signup()
-//            User_home_page()
-//            DialogExamples()
-
-
-            }
-        }
+        // After a rotation the intent is still the old one, and has already been handled.
+        if (savedInstanceState == null) link = intent.getStringExtra(LINK)
+        setContent { AddTheme { Root(app, link, onLinkOpened = { link = null }) } }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        link = intent.getStringExtra(LINK)
+    }
 
+    override fun onStart() {
+        super.onStart()
+        app.notifier.stopWatching()
+    }
 
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations) app.notifier.watch()
+    }
 
+    companion object {
+        const val LINK = "link"
+    }
+}
+
+/** Shows the sign-in screens, the patient app or the doctor app, depending on who is signed in. */
+@Composable
+private fun Root(app: AddApp, link: String?, onLinkOpened: () -> Unit) {
+    val session = app.store.session.collectAsStateWithLifecycle().value
+    // A new key per session, so that nothing of one person is ever shown to the next.
+    key(session?.token) {
+        when {
+            session == null -> WelcomeApp(app)
+            session.profile.role == Role.PATIENT -> PatientApp(
+                viewModel(key = session.token, factory = viewModelFactory { initializer { PatientViewModel(app, session.profile) } }),
+                link, onLinkOpened,
+            )
+            else -> DoctorApp(
+                viewModel(key = session.token, factory = viewModelFactory { initializer { DoctorViewModel(app, session.profile) } }),
+                link, onLinkOpened,
+            )
+        }
+    }
+}
