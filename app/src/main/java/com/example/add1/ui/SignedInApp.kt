@@ -4,7 +4,9 @@ import android.Manifest
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.items
@@ -47,6 +49,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.add1.AddApp
+import com.example.add1.R
 import com.example.add1.shared.Role
 import com.example.add1.theme.Coral
 import kotlinx.coroutines.delay
@@ -97,7 +100,6 @@ fun SignedInApp(
 
     val current = nav.currentBackStackEntryAsState().value?.destination?.route
     Scaffold(
-        snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = {
             if (tabs.any { it.route == current }) {
                 NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
@@ -113,10 +115,14 @@ fun SignedInApp(
             }
         },
     ) { padding ->
-        NavHost(nav, startDestination = tabs.first().route, modifier = Modifier.padding(padding)) {
-            screens(nav)
-            composable("notifications") { NotificationsScreen(viewModel, nav) }
-            composable("profile") { ProfileScreen(viewModel, onBack = { nav.popBackStack() }) }
+        Box(Modifier.padding(padding)) {
+            NavHost(nav, startDestination = tabs.first().route) {
+                screens(nav)
+                composable("notifications") { NotificationsScreen(viewModel, nav) }
+                composable("profile") { ProfileScreen(viewModel, onBack = { nav.popBackStack() }) }
+            }
+            // Above the main button of a screen, which must stay visible.
+            SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = 80.dp))
         }
     }
 }
@@ -173,10 +179,15 @@ private fun NotificationsScreen(viewModel: AccountViewModel, nav: NavController)
     Screen("Notifications", onBack = { nav.popBackStack() }) {
         ScreenList {
             if (viewModel.notifications.isEmpty()) {
-                item { Note("Nothing yet. Appointments, prescriptions and pickups will show up here.") }
+                item { Empty(R.drawable.ic_visit, "Nothing yet", "Appointments, prescriptions and pickups show up here.") }
             }
             items(viewModel.notifications, key = { it.id }) { notification ->
-                Card(onClick = { nav.open(notification.link) }) {
+                val icon = when (notification.link.substringBefore("/")) {
+                    "prescription" -> R.drawable.ic_prescription
+                    "order" -> R.drawable.ic_bag
+                    else -> R.drawable.ic_visit
+                }
+                Card(onClick = { nav.open(notification.link) }, picture = { Symbol(icon) }) {
                     if (notification.id in newOnes) StatusTag("New", Tone.ATTENTION)
                     Text(notification.title, style = MaterialTheme.typography.titleMedium)
                     Text(notification.body, style = MaterialTheme.typography.bodyMedium)
@@ -195,9 +206,13 @@ private fun ProfileScreen(viewModel: AccountViewModel, onBack: () -> Unit) {
     Screen("Profile", onBack = onBack) {
         ScreenList {
             item {
+                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Avatar(profile.name, 88.dp)
+                    Text(profile.name, style = MaterialTheme.typography.headlineSmall)
+                }
+            }
+            item {
                 Card {
-                    Text(profile.name, style = MaterialTheme.typography.titleLarge)
-                    Gap()
                     if (profile.role == Role.PATIENT) {
                         Line("Patient ID", profile.code)
                         Line("Phone", profile.phone)

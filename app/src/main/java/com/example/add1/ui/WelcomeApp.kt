@@ -24,6 +24,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
@@ -65,16 +66,22 @@ fun WelcomeApp(app: AddApp) {
 
 @Composable
 private fun WelcomeScreen(onRole: (Role) -> Unit, onServer: () -> Unit) {
+    // A smaller picture on a short phone, so that the text below it still fits.
+    val picture = if (LocalConfiguration.current.screenHeightDp < 720) 110.dp else 240.dp
     Surface(color = MaterialTheme.colorScheme.primary, modifier = Modifier.fillMaxSize()) {
         Column {
             Column(
-                Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(28.dp),
+                Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 28.dp, vertical = 16.dp),
                 verticalArrangement = Arrangement.Center,
             ) {
-                Image(painterResource(R.drawable.ic_capsule), contentDescription = null, Modifier.size(140.dp).offset(x = (-43).dp))
+                // The drawing has wide empty margins, which the offset takes away on the left.
+                Image(painterResource(R.drawable.ic_capsule), contentDescription = null, Modifier.size(picture).offset(x = picture * -0.31f))
                 Text("ADD", style = MaterialTheme.typography.displaySmall, modifier = Modifier.semantics { heading() })
+                Text("From doctor to medicine", style = MaterialTheme.typography.titleLarge)
                 Gap()
-                Text("See a doctor, get your prescription on your phone, and collect your medicines from a kiosk.")
+                Text("Your prescription arrives on your phone. Your medicines wait at the kiosk.")
+                Gap(16)
+                Journey(now = null)
             }
             Surface(color = MaterialTheme.colorScheme.background, shape = MaterialTheme.shapes.extraLarge, modifier = Modifier.padding(12.dp)) {
                 Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {

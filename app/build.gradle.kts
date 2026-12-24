@@ -12,8 +12,8 @@ android {
         applicationId = "com.example.add1"
         minSdk = 26
         targetSdk = 34
-        versionCode = 2
-        versionName = "2.0"
+        versionCode = 3
+        versionName = "2.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -51,8 +51,10 @@ android {
     testOptions {
         unitTests.isIncludeAndroidResources = true
         unitTests.all { test ->
-            // -Pscreenshots=/some/folder saves a picture of every step of AppTest.
-            providers.gradleProperty("screenshots").orNull?.let { test.systemProperty("screenshots", it) }
+            // screenshots: a folder for pictures of every step. backend and kioskKey: the server to test with.
+            listOf("screenshots", "backend", "kioskKey").forEach { name ->
+                providers.gradleProperty(name).orNull?.let { test.systemProperty(name, it) }
+            }
         }
     }
 }
